@@ -16,7 +16,11 @@ import java.time.Duration;
 import java.util.List;
 import java.util.Optional;
 
+import org.apache.hc.client5.http.DnsResolver;
 import org.apache.hc.client5.http.classic.HttpClient;
+import java.net.InetAddress;
+import java.net.UnknownHostException;
+import com.netflix.conductor.tasks.http.HttpDestinationPolicy;
 import org.apache.hc.client5.http.config.RequestConfig;
 import org.apache.hc.client5.http.cookie.BasicCookieStore;
 import org.apache.hc.client5.http.impl.classic.HttpClients;
@@ -50,8 +54,23 @@ public class DefaultRestTemplateProvider implements RestTemplateProvider {
     // call re-scanned the classpath for Jackson modules.
     private final HttpClient httpClient =
             HttpClients.custom()
+                    .disableRedirectHandling()
+                    .disableAutomaticRetries()
+                    .disableContentCompression()
+                    .disableCookieManagement()
                     .setConnectionManager(
                             PoolingHttpClientConnectionManagerBuilder.create()
+                                    .setDnsResolver(new DnsResolver() {
+                                        @Override
+                                        public InetAddress[] resolve(String host) throws UnknownHostException {
+                                            return HttpDestinationPolicy.DEFAULT.resolve(host);
+                                        }
+                                        @Override
+                                        public String resolveCanonicalHostname(String host) throws UnknownHostException {
+                                            HttpDestinationPolicy.DEFAULT.resolve(host);
+                                            return host;
+                                        }
+                                    })
                                     .setMaxConnTotal(MAX_CONNECTIONS)
                                     .setMaxConnPerRoute(MAX_CONNECTIONS)
                                     .build())
@@ -69,13 +88,14 @@ public class DefaultRestTemplateProvider implements RestTemplateProvider {
 
     @Override
     public @NonNull RestTemplate getRestTemplate(@NonNull HttpTask.Input input) {
+        HttpDestinationPolicy.DEFAULT.validate(input.getUri(), input.getMethod(), input.getHeaders());
         Timeout readTimeout =
                 Timeout.ofMilliseconds(
-                        Optional.ofNullable(input.getReadTimeOut()).orElse(defaultReadTimeout));
+                        HttpDestinationPolicy.timeout(Optional.ofNullable(input.getReadTimeOut()).orElse(defaultReadTimeout)));
         Timeout connectTimeout =
                 Timeout.ofMilliseconds(
-                        Optional.ofNullable(input.getConnectionTimeOut())
-                                .orElse(defaultConnectTimeout));
+                        HttpDestinationPolicy.timeout(Optional.ofNullable(input.getConnectionTimeOut())
+                                .orElse(defaultConnectTimeout)));
         HttpComponentsClientHttpRequestFactory requestFactory =
                 new HttpComponentsClientHttpRequestFactory(httpClient) {
                     @Override
@@ -86,6 +106,7 @@ public class DefaultRestTemplateProvider implements RestTemplateProvider {
                         return RequestConfig.copy(clientConfig)
                                 .setConnectTimeout(connectTimeout)
                                 .setResponseTimeout(readTimeout)
+                                .setConnectionRequestTimeout(connectTimeout)
                                 .build();
                     }
                 };
@@ -100,6 +121,27 @@ public class DefaultRestTemplateProvider implements RestTemplateProvider {
                 });
         RestTemplate restTemplate = new RestTemplate(messageConverters);
         restTemplate.setRequestFactory(requestFactory);
+        restTemplate.getInterceptors().add((request, body, execution) -> {
+            if (body.length > 8 * 1024 * 1024) {
+                throw new java.io.IOException("HTTP request exceeds limit");
+            }
+            var response = execution.execute(request, body);
+            return new org.springframework.http.client.ClientHttpResponse() {
+                private java.io.InputStream stream;
+                @Override public org.springframework.http.HttpStatusCode getStatusCode() throws java.io.IOException {
+                    return response.getStatusCode();
+                }
+                @Override public String getStatusText() throws java.io.IOException { return response.getStatusText(); }
+                @Override public org.springframework.http.HttpHeaders getHeaders() { return response.getHeaders(); }
+                @Override public java.io.InputStream getBody() throws java.io.IOException {
+                    if (stream == null) {
+                        stream = new com.netflix.conductor.tasks.http.BoundedResponseStream(response.getBody(), 8L * 1024 * 1024);
+                    }
+                    return stream;
+                }
+                @Override public void close() { response.close(); }
+            };
+        });
         return restTemplate;
     }
 }

@@ -1,4 +1,4 @@
-import { AuthHeaders, ErrorObj } from "types/common";
+import { AuthHeaders } from "types/common";
 import {
   CloudTemplateType,
   CloudTemplateTypeV1,
@@ -6,13 +6,12 @@ import {
   IntegrationAndModel,
 } from "types/CloudTemplateType";
 import { logger } from "./logger";
-import { getErrorMessage, tryFunc, tryToJson } from "./utils";
+import { getErrorMessage } from "./utils";
 import { WorkflowDef } from "types/WorkflowDef";
 import { fetchWithContext } from "plugins/fetch";
 import { CommonTaskDef } from "types/TaskType";
 import _zip from "lodash/zip";
 import _flow from "lodash/flow";
-import { featureFlags, FEATURES } from "./flags";
 import { replaceValues } from "./object";
 import { HumanTemplate } from "types/HumanTaskTypes";
 import { SchemaDefinition } from "types/SchemaDefinition";
@@ -29,23 +28,6 @@ import {
 import { IntegrationI, ModelDto } from "types/Integrations";
 import { PromptDef } from "types/Prompts";
 import { toMaybeQueryString } from "./toMaybeQueryString";
-
-const CLOUD_CALL_STORAGE_KEY = "cloudTemplates";
-const WF_TEMPLATE_URL_PREFIX = "ct-wf-";
-
-const TASK_TEMPLATE_URL_PREFIX = "ct-task-";
-
-// https://beta-saas.orkesconductor.com/api/templates
-// https://cloud.orkes.io/api/templates
-
-// removing quotes from the string
-const cloudTemplatesSourceFlagValue = featureFlags
-  .getValue(FEATURES.CLOUD_TEMPLATES_SOURCE)
-  ?.replace(/['"]/g, "");
-
-const CLOUD_URL =
-  cloudTemplatesSourceFlagValue ??
-  "https://raw.githubusercontent.com/conductor-oss/awesome-conductor-apps/refs/heads/main/templates.json";
 
 export const justName = ({ name }: { name: string }) => name;
 
@@ -72,159 +54,22 @@ export const isValidTemplate = (
   );
 };
 
-// const fetchContext = fetchContextNonHook();
-
-export const fetchCloudTemplates = async (): Promise<{
-  cloudTemplates: CloudTemplateType[];
-}> => {
+// Only the checked-in catalog is trusted; no remote URL or cached content is accepted.
+const clearLegacyTemplateCache = () => {
   try {
-    const response = await fetch(CLOUD_URL);
-    const result = await response.text();
-
-    const relevantTemplates = JSON.parse(result);
-
-    localStorage.setItem(CLOUD_CALL_STORAGE_KEY, result);
-
-    return { cloudTemplates: relevantTemplates };
-  } catch (error) {
-    logger.error(error);
-    logger.log("Using cached cloud templates");
-    const cached = localStorage.getItem(CLOUD_CALL_STORAGE_KEY);
-    return { cloudTemplates: tryToJson(cached) || [] };
-  }
-};
-
-export const fetchCloudTemplatesPreferCached = async (): Promise<{
-  cloudTemplates: CloudTemplateType[];
-}> => {
-  const cached = localStorage.getItem(CLOUD_CALL_STORAGE_KEY);
-  if (cached) {
-    return { cloudTemplates: tryToJson(cached) || [] };
-  }
-  return fetchCloudTemplates();
-};
-// FIXME this code is repeated makes no sense at all
-
-const fetchWorkflowAndCatch = async (
-  workflowPath?: string,
-  keyPrefix = WF_TEMPLATE_URL_PREFIX,
-) => {
-  try {
-    if (workflowPath) {
-      const workflowResponse = await fetch(workflowPath);
-      const workflowResult = await workflowResponse.json();
-
-      localStorage.setItem(
-        `${keyPrefix}${workflowPath}`,
-        JSON.stringify(workflowResult),
-      );
-
-      return workflowResult;
+    for (const key of Object.keys(localStorage)) {
+      if (key === "cloudTemplates" || key.startsWith("ct-wf-") || key.startsWith("ct-task-")) {
+        localStorage.removeItem(key);
+      }
     }
-
-    return [];
-  } catch {
-    return tryToJson(localStorage.getItem(`${keyPrefix}${workflowPath}`)) || [];
-  }
+  } catch { /* Storage may be disabled. Never use cached remote data. */ }
 };
-
-const fetchTask = async (taskPath?: string) => {
-  try {
-    if (taskPath) {
-      const taskResponse = await fetch(taskPath);
-      const taskResult = await taskResponse.json();
-
-      localStorage.setItem(
-        `${TASK_TEMPLATE_URL_PREFIX}${taskPath}`,
-        taskResult,
-      );
-
-      return taskResult;
-    }
-
-    return [];
-  } catch {
-    return (
-      tryToJson(
-        localStorage.getItem(`${TASK_TEMPLATE_URL_PREFIX}${taskPath}`),
-      ) || []
-    );
-  }
+export const fetchCloudTemplates = async (): Promise<{ cloudTemplates: CloudTemplateType[] }> => {
+  clearLegacyTemplateCache();
+  // Deliberately empty pending administrator-reviewed, embedded V2 templates.
+  return { cloudTemplates: [] };
 };
-
-const fetchUserForms = async (userFormsPath?: string) => {
-  try {
-    if (userFormsPath) {
-      const userFormsResponse = await fetch(userFormsPath);
-      const userFormsResult = await userFormsResponse.json();
-
-      return userFormsResult;
-    }
-
-    return [];
-  } catch {
-    logger.error("Failed to fetch User Forms");
-    return [];
-  }
-};
-
-const fetchSchemas = async (schemasPath?: string) => {
-  try {
-    if (schemasPath) {
-      const schemasResponse = await fetch(schemasPath);
-      const schemasResult = await schemasResponse.json();
-
-      return schemasResult;
-    }
-
-    return [];
-  } catch {
-    logger.error("Failed to fetch Schemas");
-    return [];
-  }
-};
-
-const fetchIntegrationAndModels = async (
-  integrationsAndModelsPath?: string,
-): Promise<IntegrationAndModel[]> => {
-  try {
-    if (integrationsAndModelsPath) {
-      const integrationsAndModelResponse = await fetch(
-        integrationsAndModelsPath,
-      );
-      const integrationsAndModels = await integrationsAndModelResponse.json();
-
-      return integrationsAndModels;
-    }
-
-    return [];
-  } catch {
-    return (
-      tryToJson(
-        localStorage.getItem(
-          `${TASK_TEMPLATE_URL_PREFIX}${integrationsAndModelsPath}`,
-        ),
-      ) || []
-    );
-  }
-};
-
-const fetchPrompts = async (promptsPath?: string) => {
-  try {
-    if (promptsPath) {
-      const promptsResponse = await fetch(promptsPath);
-      const promptsResult = await promptsResponse.json();
-
-      return promptsResult;
-    }
-    logger.info("prompts path not defined");
-    return [];
-  } catch {
-    logger.error("Failed to fetch Prompts");
-    return [];
-  }
-};
-// end of repeated code
+export const fetchCloudTemplatesPreferCached = fetchCloudTemplates;
 export type ImportSummary = {
   workflowResponse: WorkflowDef[];
   taskResponse: CommonTaskDef[];
@@ -287,56 +132,8 @@ export const fetchWorkflowWithDependenciesV2 = (
   };
 };
 
-export const fetchWorkflowWithDependenciesV1 = async (
-  selectedCard: CloudTemplateTypeV1,
-) => {
-  return tryFunc<ImportSummary, ErrorObj>({
-    fn: async () => {
-      const workflowPath =
-        selectedCard?.workflowTemplateDefLink ??
-        selectedCard?.workflowDefinitionGithubLink;
-      const taskPath =
-        selectedCard?.taskTemplateDefsLink ??
-        selectedCard?.taskDefinitionsGithubLink;
-      const userFormsPath =
-        selectedCard?.userFormTemplateDefLink ??
-        selectedCard?.userFormsGithubLink;
-      const schemasPath =
-        selectedCard?.schemaDefTemplateLink ?? selectedCard?.schemasGithubLink;
-      const integrationsAndModels =
-        selectedCard?.integrationAndModelsGithubLink;
-      const promptsPath = selectedCard?.promptsGithubLink;
-
-      const [
-        workflowData,
-        taskData,
-        userFormsData,
-        schemasData,
-        integrationsAndModelsData,
-        promptsData,
-      ] = await Promise.all([
-        fetchWorkflowAndCatch(workflowPath),
-        fetchTask(taskPath),
-        fetchUserForms(userFormsPath),
-        fetchSchemas(schemasPath),
-        fetchIntegrationAndModels(integrationsAndModels),
-        fetchPrompts(promptsPath),
-      ]);
-
-      return {
-        workflowResponse: workflowData ?? [],
-        taskResponse: taskData ?? [],
-        userFormsResponse: userFormsData ?? [],
-        schemasResponse: schemasData ?? [],
-        integrationsAndModelsResponse: integrationsAndModelsData ?? [],
-        promptsResponse: promptsData ?? [],
-      } as const;
-    },
-    customError: {
-      message: "Fetching workflows and tasks failed!",
-    },
-    showCustomError: false,
-  });
+export const fetchWorkflowWithDependenciesV1 = async (_selectedCard: CloudTemplateTypeV1) => {
+  throw new Error("Remote V1 templates are disabled in hardened OSS");
 };
 
 export const importWorkflow = async (

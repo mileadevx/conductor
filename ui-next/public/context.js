@@ -38,7 +38,7 @@ window.conductor = {
 
   // Embedded Conductor-Agents UI. Default off here; the Conductor server overrides
   // /context.js at runtime with the value of conductor.integrations.ai.enabled.
-  CONDUCTOR_INTEGRATIONS_AI_ENABLED: true,
+  CONDUCTOR_INTEGRATIONS_AI_ENABLED: false,
 
   // UI Configuration
   PLAYGROUND: false,

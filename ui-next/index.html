@@ -53,57 +53,6 @@
     />
     <meta name="twitter:image" content="/icons/icon-512x512.png" />
     <meta name="twitter:image:alt" content="Conductor Logo" />
-    <script nonce="tpsHAxwU5x0csoIuLNs2vg==">
-      (function () {
-        // Retrieve the nonce value from an existing CSP-protected script
-        // const nonceElement = document.querySelector("[nonce]");
-        // const nonceValue = nonceElement
-        //   ? nonceElement.getAttribute("nonce")
-        //   : null;
-        var nonceValue = "tpsHAxwU5x0csoIuLNs2vg==";
-        if (nonceValue) {
-          // Save the original createElement function
-          const originalCreateElement = document.createElement;
-
-          // Override document.createElement for <script> tags
-          document.createElement = function (tagName) {
-            const element = originalCreateElement.call(document, tagName);
-
-            // If the created element is a <script>, add the nonce
-            if (tagName.toLowerCase() === "script") {
-              element.setAttribute("nonce", nonceValue);
-            }
-            return element;
-          };
-
-          // Set up a MutationObserver to handle script tags added via DOM mutations
-          const observer = new MutationObserver((mutations) => {
-            mutations.forEach((mutation) => {
-              mutation.addedNodes.forEach((node) => {
-                // If a <script> tag is added without a nonce, add the nonce
-                if (node.tagName === "SCRIPT" && !node.hasAttribute("nonce")) {
-                  node.setAttribute("nonce", nonceValue);
-                }
-
-                // Handle <script> tags within added nodes (e.g., innerHTML)
-                if (node.nodeType === 1) {
-                  const scripts = node.querySelectorAll("script:not([nonce])");
-                  scripts.forEach((script) => {
-                    script.setAttribute("nonce", nonceValue);
-                  });
-                }
-              });
-            });
-          });
-
-          // Observe changes to the entire DOM tree
-          observer.observe(document.documentElement, {
-            childList: true, // Observe direct children being added
-            subtree: true, // Observe all descendants
-          });
-        }
-      })();
-    </script>
     <script src="/context.js"></script>
     <title>Conductor UI</title>
   </head>

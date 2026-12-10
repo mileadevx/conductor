@@ -73,8 +73,9 @@ import okhttp3.ResponseBody;
 import tools.jackson.core.JacksonException;
 import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.ObjectMapper;
+import tools.jackson.core.StreamReadFeature;
+import tools.jackson.databind.DeserializationFeature;
 
-import static com.netflix.conductor.common.metadata.tasks.TaskType.TASK_TYPE_SIMPLE;
 
 import static org.conductoross.conductor.ai.MimeExtensionResolver.getExtension;
 import static org.conductoross.conductor.ai.MimeExtensionResolver.getMimeTypeFromUrl;
@@ -306,13 +307,9 @@ public class LLMHelper {
 
         } catch (JacksonException e) {
             if (chatCompletion.isJsonOutput()) {
-                log.error(
-                        "error converting to json, response: {}, error: {}",
-                        responseText,
-                        e.getMessage(),
-                        e);
+                log.warn("Model response was not valid JSON");
                 Map<String, Object> outputErrors =
-                        Map.of("error", e.getMessage(), "response", responseText);
+                        Map.of("error", "Invalid JSON response");
                 throw new RuntimeException(objectMapper.writeValueAsString(outputErrors));
             }
             return responseText;
@@ -373,25 +370,38 @@ public class LLMHelper {
                     if (id == null || id.isBlank()) {
                         id = UUID.randomUUID().toString();
                     }
+                    if (name == null || name.isBlank() || input.getTools() == null) {
+                        throw new IllegalArgumentException("Tool call is not authorized");
+                    }
+                    List<ToolSpec> matched = input.getTools().stream()
+                            .filter(spec -> name.equals(spec.getName())).toList();
+                    if (matched.size() != 1 || matched.getFirst().getType() == null
+                            || matched.getFirst().getType().isBlank()) {
+                        throw new IllegalArgumentException("Tool call is not authorized");
+                    }
+                    ToolSpec spec = matched.getFirst();
                     String argsAsString = toolCall.arguments();
-                    Map<String, Object> args = new HashMap<>();
+                    if (argsAsString == null || argsAsString.length() > 65536) {
+                        throw new IllegalArgumentException("Invalid tool arguments");
+                    }
+                    Map<String, Object> args;
                     try {
                         @SuppressWarnings("unchecked")
-                        Map<String, Object> parsedArgs =
-                                objectMapper.readValue(argsAsString, Map.class);
-                        // Recursively parse any nested JSON strings
-                        args = parseNestedJsonStrings(parsedArgs);
-                    } catch (JacksonException ignored) {
-                        log.warn(ignored.getMessage(), ignored);
+                        Map<String, Object> parsed = objectMapper.readerFor(Map.class)
+                                .with(StreamReadFeature.STRICT_DUPLICATE_DETECTION)
+                                .with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
+                                .readValue(argsAsString);
+                        args = parsed;
+                    } catch (JacksonException invalid) {
+                        throw new IllegalArgumentException("Invalid tool arguments");
                     }
+                    if (args == null || args.containsKey("method") || spec.getInputSchema() == null) {
+                        throw new IllegalArgumentException("Tool arguments require an explicit schema");
+                    }
+                    schemaService.validateStrictToolArguments(spec.getInputSchema(), args);
+                    args = new HashMap<>(args);
                     args.put("method", name);
-
-                    Optional<ToolSpec> matched =
-                            input.getTools().stream()
-                                    .filter(toolSpec -> toolSpec.getName().equals(name))
-                                    .findFirst();
-
-                    String type = matched.map(ToolSpec::getType).orElse(TASK_TYPE_SIMPLE);
+                    String type = spec.getType();
                     tools.add(
                             ToolCall.builder()
                                     .taskReferenceName(id)
@@ -507,7 +517,7 @@ public class LLMHelper {
                 } else {
                     // Fallback: if download fails, keep the URL (will expire but better than
                     // nothing)
-                    log.warn("Failed to download image from URL, keeping external URL: {}", url);
+                    log.warn("Image retrieval failed");
                     mediaList.add(
                             org.conductoross.conductor.ai.model.Media.builder()
                                     .location(url)
@@ -535,21 +545,20 @@ public class LLMHelper {
 
             try (Response response = httpClient.newCall(request).execute()) {
                 if (!response.isSuccessful()) {
-                    log.error(
-                            "Failed to download image from URL {}: HTTP {}", url, response.code());
+                    log.warn("Image retrieval returned an unsuccessful status");
                     return null;
                 }
                 ResponseBody body = response.body();
                 if (body == null) {
-                    log.error("Empty response body when downloading image from URL: {}", url);
+                    log.warn("Image response was empty");
                     return null;
                 }
                 byte[] bytes = body.bytes();
-                log.debug("Downloaded {} bytes from image URL: {}", bytes.length, url);
+                log.debug("Image response received");
                 return bytes;
             }
         } catch (Exception e) {
-            log.error("Exception downloading image from URL {}: {}", url, e.getMessage());
+            log.warn("Image retrieval failed");
             return null;
         }
     }
@@ -595,26 +604,26 @@ public class LLMHelper {
                 try {
                     List<ToolResponseMessage.ToolResponse> responses = new ArrayList<>();
                     if (toolCalls.isEmpty()) {
-                        log.info("toolCalls is empty for {}", chatMessage);
+                        log.debug("No tool responses");
                     }
                     for (ToolCall toolCall : toolCalls) {
                         Map<String, Object> inputJson = toolCall.getInputParameters();
                         var name = extractMethodFromInputParameters(inputJson);
                         String outputJSON = objectMapper.writeValueAsString(toolCall.getOutput());
 
-                        log.trace("outputJSON for {} is {}", toolCall.getName(), outputJSON);
-                        log.info("tool: {}", toolCall);
-                        log.info("tool.getTaskReferenceName: {}", toolCall.getTaskReferenceName());
+                        
+                        
+                        
                         responses.add(
                                 new ToolResponseMessage.ToolResponse(
                                         toolCall.getTaskReferenceName(),
                                         name == null ? toolCall.getName() : name,
                                         outputJSON));
                     }
-                    log.trace("responses: {}", responses);
+                    
                     yield ToolResponseMessage.builder().responses(responses).build();
                 } catch (Exception e) {
-                    log.error("error: {}", e.getMessage(), e);
+                    log.warn("Tool response serialization failed");
                     yield new SystemMessage(chatMessage.getMessage());
                 }
             }

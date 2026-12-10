@@ -103,11 +103,7 @@ public class HttpTask extends WorkflowSystemTask {
 
         try {
             HttpResponse response = httpCall(input);
-            LOGGER.debug(
-                    "Response: {}, {}, task:{}",
-                    response.statusCode,
-                    response.body,
-                    task.getTaskId());
+            LOGGER.debug("HTTP task status: {}", response.statusCode);
             if (response.statusCode > 199 && response.statusCode < 300) {
                 if (isAsyncComplete(task)) {
                     task.setStatus(TaskModel.Status.IN_PROGRESS);
@@ -115,11 +111,7 @@ public class HttpTask extends WorkflowSystemTask {
                     task.setStatus(TaskModel.Status.COMPLETED);
                 }
             } else {
-                if (response.body != null) {
-                    task.setReasonForIncompletion(response.body.toString());
-                } else {
-                    task.setReasonForIncompletion("No response from the remote service");
-                }
+                task.setReasonForIncompletion("Remote service returned unsuccessful status " + response.statusCode);
                 task.setStatus(TaskModel.Status.FAILED);
             }
             //noinspection ConstantConditions
@@ -128,18 +120,10 @@ public class HttpTask extends WorkflowSystemTask {
             }
 
         } catch (Exception e) {
-            LOGGER.error(
-                    "Failed to invoke {} task: {} - uri: {}, vipAddress: {} in workflow: {}",
-                    getTaskType(),
-                    task.getTaskId(),
-                    input.getUri(),
-                    input.getVipAddress(),
-                    task.getWorkflowInstanceId(),
-                    e);
+            LOGGER.warn("HTTP task failed: {}", e.getClass().getSimpleName());
             task.setStatus(TaskModel.Status.FAILED);
-            task.setReasonForIncompletion(
-                    "Failed to invoke " + getTaskType() + " task due to: " + e);
-            task.addOutput("response", e.toString());
+            task.setReasonForIncompletion("HTTP task failed");
+            task.addOutput("response", "HTTP task failed");
         }
     }
 
@@ -150,6 +134,7 @@ public class HttpTask extends WorkflowSystemTask {
      *     tasks extended from this task can re-use this to make http calls
      */
     protected HttpResponse httpCall(Input input) throws Exception {
+        java.net.URI destination = HttpDestinationPolicy.DEFAULT.validate(input.getUri(), input.getMethod(), input.getHeaders());
         RestTemplate restTemplate = restTemplateProvider.getRestTemplate(input);
 
         HttpHeaders headers = new HttpHeaders();
@@ -172,7 +157,7 @@ public class HttpTask extends WorkflowSystemTask {
         try {
             ResponseEntity<String> responseEntity =
                     restTemplate.exchange(
-                            input.getUri(),
+                            destination,
                             HttpMethod.valueOf(input.getMethod()),
                             request,
                             String.class);
@@ -183,17 +168,12 @@ public class HttpTask extends WorkflowSystemTask {
             response.statusCode = responseEntity.getStatusCode().value();
             response.reasonPhrase =
                     HttpStatus.valueOf(responseEntity.getStatusCode().value()).getReasonPhrase();
-            response.headers = responseEntity.getHeaders().asMultiValueMap();
+            response.headers = new java.util.HashMap<>(responseEntity.getHeaders().asMultiValueMap());
+            response.headers.keySet().removeIf(header -> java.util.Set.of("set-cookie", "authorization", "proxy-authorization", "authentication-info", "proxy-authentication-info", "www-authenticate", "proxy-authenticate").contains(header.toLowerCase(java.util.Locale.ROOT)));
             return response;
         } catch (RestClientException ex) {
-            LOGGER.error(
-                    String.format(
-                            "Got unexpected http response - uri: %s, vipAddress: %s",
-                            input.getUri(), input.getVipAddress()),
-                    ex);
-            String reason = ex.getLocalizedMessage();
-            LOGGER.error(reason, ex);
-            throw new Exception(reason);
+            LOGGER.warn("HTTP exchange failed: {}", ex.getClass().getSimpleName());
+            throw new Exception("HTTP exchange failed");
         }
     }
 
@@ -210,7 +190,7 @@ public class HttpTask extends WorkflowSystemTask {
                 return node.asText();
             }
         } catch (JacksonException jpe) {
-            LOGGER.error("Error extracting response body", jpe);
+            LOGGER.warn("HTTP response could not be decoded as JSON");
             return responseBody;
         }
     }

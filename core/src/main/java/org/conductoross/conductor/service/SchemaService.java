@@ -303,6 +303,42 @@ public class SchemaService {
      * @throws SchemaValidationException when data does not conform, or when the schema carries an
      *     external reference, has no type, or has an unsupported type.
      */
+    public void validateStrictToolArguments(Map<String, Object> schema, Map<String, Object> data) {
+        try {
+            if (schema == null || !"object".equals(schema.get("type"))
+                    || !Boolean.FALSE.equals(schema.get("additionalProperties"))) {
+                throw new IllegalArgumentException("Tool schemas must be closed object schemas");
+            }
+            checkToolSchema(schema, 0, new int[] {0});
+            String content = OBJECT_MAPPER.writeValueAsString(schema);
+            if (content.length() > 65536) throw new IllegalArgumentException("Schema too large");
+            List<Error> failures = jsonSchemaValidator.validate(content, data);
+            if (failures == null || !failures.isEmpty()) throw new IllegalArgumentException("Invalid tool arguments");
+        } catch (Exception e) {
+            // Legacy validate() skips malformed schemas; agent dispatch must never do so.
+            throw new IllegalArgumentException("Tool schema or arguments rejected");
+        }
+    }
+
+    private static void checkToolSchema(Object node, int depth, int[] count) {
+        if (depth > 32 || ++count[0] > 4096) throw new IllegalArgumentException("Schema too complex");
+        if (node instanceof Map<?, ?> map) {
+            for (var entry : map.entrySet()) {
+                String key = String.valueOf(entry.getKey());
+                if (key.startsWith("$") && !(key.equals("$schema")
+                        && "https://json-schema.org/draft/2020-12/schema".equals(entry.getValue()))) {
+                    throw new IllegalArgumentException("Schema references and custom dialects prohibited");
+                }
+                if (java.util.Set.of("pattern", "patternProperties").contains(key)) {
+                    throw new IllegalArgumentException("Unbounded regex schemas prohibited");
+                }
+                checkToolSchema(entry.getValue(), depth + 1, count);
+            }
+        } else if (node instanceof java.util.List<?> list) {
+            for (Object value : list) checkToolSchema(value, depth + 1, count);
+        }
+    }
+
     public void validate(SchemaDef schema, Map<String, Object> data) {
         if (schema == null) {
             return; // nothing attached, nothing to check

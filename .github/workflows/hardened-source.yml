@@ -1,0 +1,22 @@
+name: Hardened source regression checks
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  known-security-regressions:
+    runs-on: ubuntu-latest
+    steps:
+      # Resolved actions/checkout v6 commit via GitHub API, 2026-12-07; audit action before use.
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - run: python3 security/check_hardened_source.py
+      - run: python3 security/test_release_verifier.py
+      - name: Test HTTP destination and response policies offline
+        run: |
+          set -eu
+          classes=$(mktemp -d)
+          javac -d "$classes" http-task/src/main/java/com/netflix/conductor/tasks/http/HttpDestinationPolicy.java http-task/src/main/java/com/netflix/conductor/tasks/http/BoundedResponseStream.java security/HttpDestinationPolicyTest.java
+          java -cp "$classes" HttpDestinationPolicyTest

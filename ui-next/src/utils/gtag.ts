@@ -1,13 +1,4 @@
-// This util means to replace gtag
-import { useEffect } from "react";
-import { featureFlags, FEATURES } from "utils/flags";
-
-declare global {
-  interface Window {
-    gtag: any;
-    dataLayer: any;
-  }
-}
+// Hardened OSS: compatibility-only, no analytics transport.
 
 interface EventParams {
   user_uuid?: string;
@@ -26,29 +17,9 @@ type SimpleUserInfo = {
   id?: string;
 };
 
-export const GTAG_LABEL = "G-6DLM7JND12";
-
-const isPlayground = featureFlags.isEnabled(FEATURES.PLAYGROUND);
-const gtagAbstract = (event_name: string, event_params: EventParams) => {
-  if (isPlayground && window && window.gtag) {
-    window.gtag("event", event_name, {
-      ...event_params,
-      ...(process.env.NODE_ENV === "development" ? { debug_mode: true } : {}),
-    });
-  }
-};
-
-export const useConfigureGtagUserIdIfPlayground = (
-  conductorUser?: SimpleUserInfo,
-) => {
-  useEffect(() => {
-    if (isPlayground && window && window.gtag && conductorUser?.id) {
-      window.gtag("config", GTAG_LABEL, {
-        user_id: conductorUser.id,
-      });
-    }
-  }, [conductorUser?.id]);
-};
+export const GTAG_LABEL = "";
+const gtagAbstract = (_event_name: string, _event_params: EventParams) => {};
+export const useConfigureGtagUserIdIfPlayground = (_user?: SimpleUserInfo) => {};
 // flatten a given nested object
 type FlattenedObject = Record<string, any>;
 
