@@ -126,7 +126,14 @@ COPY --from=ui-builder /conductor/ui-next/dist .
 COPY docker/server/nginx/nginx.conf  /etc/nginx/http.d/default.conf
 
 # Copy the files for the server into the app folders
-RUN chmod +x /app/startup.sh
+COPY docker/server/nginx/hardened-nginx.conf /etc/nginx/hardened-nginx.conf
+RUN chmod +x /app/startup.sh \
+    && mkdir -p /app/data \
+    && addgroup -S -g 10001 conductor \
+    && adduser -S -D -H -u 10001 -G conductor conductor \
+    && chown 10001:10001 /app/data
+USER 10001:10001
+WORKDIR /app/data
 
 # Uses 127.0.0.1 (not localhost): busybox wget resolves localhost to ::1 first and does not fall
 # back to IPv4 the way curl did, so localhost would fail against the IPv4-bound server.

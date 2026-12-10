@@ -29,7 +29,7 @@ public class ScriptEvaluator {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(ScriptEvaluator.class);
 
-    public static final boolean DEFAULT_RESTRICTED_HOST_ACCESS = false;
+    public static final boolean DEFAULT_RESTRICTED_HOST_ACCESS = true;
 
     private static final int DEFAULT_MAX_EXECUTION_SECONDS = 4;
     private static final int DEFAULT_CONTEXT_POOL_SIZE = 10;
@@ -43,7 +43,7 @@ public class ScriptEvaluator {
     private static final int DEFAULT_SOURCE_CACHE_SIZE = 1024;
     private static final HostAccess RESTRICTED_HOST_ACCESS = buildHostAccess();
     private static volatile HostAccess hostAccess =
-            DEFAULT_RESTRICTED_HOST_ACCESS ? RESTRICTED_HOST_ACCESS : HostAccess.ALL;
+            RESTRICTED_HOST_ACCESS;
     private static boolean hostAccessConfigured;
 
     private static Duration maxExecutionTimeSeconds;
@@ -92,32 +92,13 @@ public class ScriptEvaluator {
 
     private ScriptEvaluator() {}
 
-    /**
-     * Configure Java host access before the evaluator is initialized. Unrestricted access remains
-     * the compatibility default for this release and must only be used with fully trusted scripts.
-     * Changing policies requires an application restart.
-     */
+    /** Hardened OSS never grants unrestricted Java host access. */
     public static synchronized void configureHostAccess(boolean restrictedHostAccess) {
-        HostAccess configuredAccess =
-                restrictedHostAccess ? RESTRICTED_HOST_ACCESS : HostAccess.ALL;
-        if (initialized && hostAccess != configuredAccess) {
-            throw new IllegalStateException(
-                    "GraalJS host access must be configured before script evaluator initialization");
-        }
-        hostAccess = configuredAccess;
-        hostAccessConfigured = true;
         if (!restrictedHostAccess) {
-            // Warn during every application startup, even when the policy is already unrestricted.
-            LOGGER.warn(
-                    "GraalJS unrestricted Java host access is enabled "
-                            + "(conductor.app.graaljs.restricted-host-access=false). "
-                            + "Unrestricted host access will be disabled by default in Conductor 3.35. "
-                            + "To retain it after upgrading, explicitly set "
-                            + "conductor.app.graaljs.restricted-host-access=false. "
-                            + "Set conductor.app.graaljs.restricted-host-access=true to restrict it now. "
-                            + "Scripts may invoke arbitrary Java methods on bound objects; "
-                            + "only use this mode with fully trusted scripts and workflow authors.");
+            throw new IllegalStateException("Unrestricted script host access is prohibited");
         }
+        hostAccess = RESTRICTED_HOST_ACCESS;
+        hostAccessConfigured = true;
     }
 
     /**
@@ -141,9 +122,15 @@ public class ScriptEvaluator {
             configureHostAccess(DEFAULT_RESTRICTED_HOST_ACCESS);
         }
 
+        if (maxSeconds < 1 || maxSeconds > 10) {
+            throw new IllegalArgumentException("Script deadline must be between 1 and 10 seconds");
+        }
         maxExecutionTimeSeconds = Duration.ofSeconds(maxSeconds);
         executorService = executor != null ? executor : Executors.newCachedThreadPool();
-        contextPoolEnabled = poolEnabled;
+        if (poolEnabled) {
+            throw new IllegalArgumentException("Script context reuse is prohibited");
+        }
+        contextPoolEnabled = false;
 
         if (!contextPoolEnabled) {
             LOGGER.warn(
@@ -263,6 +250,7 @@ public class ScriptEvaluator {
                 .allowCreateProcess(false)
                 .allowIO(IOAccess.NONE)
                 .allowEnvironmentAccess(EnvironmentAccess.NONE)
+                .allowPolyglotAccess(PolyglotAccess.NONE)
                 .build();
     }
 

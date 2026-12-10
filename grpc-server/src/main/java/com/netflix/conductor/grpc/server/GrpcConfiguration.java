@@ -31,10 +31,6 @@ public class GrpcConfiguration {
     public GRPCServer grpcServer(
             List<BindableService> bindableServices, // all gRPC service implementations
             GRPCServerProperties grpcServerProperties) {
-        if (grpcServerProperties.isReflectionEnabled()) {
-            bindableServices.add(ProtoReflectionService.newInstance());
-        }
-
-        return new GRPCServer(grpcServerProperties.getPort(), bindableServices);
+        throw new IllegalStateException("gRPC disabled until authenticated transport and method authorization are implemented");
     }
 }

@@ -1,4 +1,8 @@
 #!/bin/sh
+set -e
+JAVA_OPTS=${JAVA_OPTS:-}
+CONFIG_PROP=${CONFIG_PROP:-}
+case "$CONFIG_PROP" in *[!A-Za-z0-9._-]*|.|..) echo "Invalid configuration filename" >&2; exit 1;; esac
 #
 #  Copyright 2023 Conductor authors
 #  <p>
@@ -18,11 +22,11 @@ echo "Starting Conductor server"
 
 echo "Running Nginx in background"
 # Start nginx as daemon
-nginx
+nginx -c /etc/nginx/hardened-nginx.conf
 
 # Start the server
-cd /app/libs
-echo "Using java options config: $JAVA_OPTS"
+cd /app/data
+echo "Starting JVM"
 
 # Alpine/musl: preload the glibc-compat shims (gcompat + libunwind, installed in the Dockerfile)
 # so grpc-java's native netty bits don't segfault the JVM at load time. Scoped to the java process
@@ -33,8 +37,8 @@ export LD_PRELOAD=/lib/libgcompat.so.0:/usr/lib/libunwind.so.8
 if [ -z "$CONFIG_PROP" ];
   then
     echo "No CONFIG_PROP set — using built-in defaults (SQLite, no external dependencies required)";
-    java ${JAVA_OPTS} -jar conductor-server.jar 2>&1 | tee -a /app/logs/server.log
+    exec java ${JAVA_OPTS} -jar /app/libs/conductor-server.jar
   else
     echo "Using config: $CONFIG_PROP";
-    java ${JAVA_OPTS} -DCONDUCTOR_CONFIG_FILE=/app/config/$CONFIG_PROP -jar conductor-server.jar 2>&1 | tee -a /app/logs/server.log
+    exec java ${JAVA_OPTS} "-DCONDUCTOR_CONFIG_FILE=/app/config/$CONFIG_PROP" -jar /app/libs/conductor-server.jar
 fi
